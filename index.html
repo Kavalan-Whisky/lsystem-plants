@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>L-system 植物</title>
+<style>
+:root{--bg:#0f1f16;--card:#18301f;--ink:#eef7ee;--muted:#a8c3ab;--accent:#7ed957;--accent2:#ffb7d5;--line:#2c4f35}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:linear-gradient(180deg,#0c1a10,#173521);color:var(--ink)}
+header{padding:20px 16px 8px;max-width:1100px;margin:auto}h1{margin:0;font-size:clamp(26px,6vw,42px)}header p{color:var(--muted);line-height:1.6}
+main{max-width:1100px;margin:auto;padding:12px 16px 28px;display:grid;gap:14px}
+@media(min-width:860px){main{grid-template-columns:340px 1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+label{display:block;font-size:14px;margin:12px 0 4px;color:var(--muted)}label b{color:var(--ink);float:right}
+input[type=range]{width:100%;accent-color:var(--accent)}
+input[type=text],input[type=number],textarea,select{width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:#0e2415;color:var(--ink);font-size:15px;font-family:ui-monospace,Menlo,monospace}
+textarea{min-height:84px;resize:vertical}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}button{border:0;border-radius:999px;padding:10px 14px;font-size:15px;cursor:pointer;background:#2a4d33;color:var(--ink)}button.primary{background:var(--accent);color:#0d2b12;font-weight:700}
+canvas{width:100%;height:auto;display:block;border-radius:12px;background:#f7f3e3}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:12px}.stat{background:#0e2415;border-radius:12px;padding:10px}.stat span{display:block;color:var(--muted);font-size:12px}.stat strong{font-size:19px;word-break:break-all}
+#error{color:#ffb3b3;white-space:pre-line;line-height:1.5}#hint{color:var(--muted);font-size:13px;line-height:1.6}
+footer{max-width:1100px;margin:auto;padding:0 16px 28px;color:var(--muted);font-size:13px;line-height:1.6}
+</style>
+</head>
+<body>
+<header><h1>🌿 L-system 植物</h1><p>用一條公理與幾條改寫規則，遞迴長出樹、蕨類與碎形。可編輯規則、調整角度與迭代次數，播放生長動畫，並匯出 PNG／SVG。</p></header>
+<main>
+<section class="card" aria-label="參數">
+<label for="preset">預設 Preset</label>
+<select id="preset"></select>
+<label for="axiom">公理 Axiom</label><input id="axiom" type="text" spellcheck="false">
+<label for="rules">規則 Rules（每行一條，如 F=F[+F]F[-F]F）</label><textarea id="rules" spellcheck="false"></textarea>
+<p id="error" role="alert"></p>
+<label>角度 <b id="angleVal"></b></label><input id="angle" type="range" min="5" max="120" step="0.5" value="25">
+<label>迭代次數 <b id="iterVal"></b></label><input id="iterations" type="range" min="0" max="8" step="1" value="5">
+<label>隨機抖動 <b id="jitterVal"></b></label><input id="jitter" type="range" min="0" max="20" step="1" value="0">
+<label for="seed">種子 Seed（抖動用）</label><input id="seed" type="number" value="1" step="1">
+<label>生長進度 <b id="growthVal"></b></label><input id="growth" type="range" min="0" max="1" step="0.01" value="1">
+<div class="btns">
+<button id="draw" class="primary">🌱 繪製</button><button id="animate">▶️ 生長動畫</button>
+<button id="exportPng">⬇️ PNG</button><button id="exportSvg">⬇️ SVG</button>
+</div>
+<div class="stats">
+<div class="stat"><span>展開字串長度</span><strong id="strLen">–</strong></div>
+<div class="stat"><span>線段數</span><strong id="segCount">–</strong></div>
+<div class="stat"><span>最大分枝深度</span><strong id="maxDepth">–</strong></div>
+<div class="stat"><span>目前預設</span><strong id="presetName">–</strong></div>
+</div>
+<p id="hint">符號：F／G 前進畫線、f 前進不畫、+ 右轉、− 左轉、[ 存狀態、] 回復狀態。其他字母（如 X）只參與改寫、不畫線。</p>
+</section>
+<section class="card"><canvas id="cv" width="820" height="700" aria-label="L-system 畫布"></canvas></section>
+</main>
+<footer>免責聲明：本工具為數學碎形與程序生成之教育／娛樂示範，圖形為抽象模型，並非真實植物生長預測。</footer>
+<script>
+"use strict";
+const MAX_LEN=300000;
+const PRESETS={
+ tree:{name:"🌳 大樹",axiom:"X",rules:"X=F+[[X]-X]-F[-FX]+X\nF=FF",angle:25,iterations:5,color:"#3d7a35",trunk:"#6b4a2b"},
+ fern:{name:"🌿 蕨類",axiom:"X",rules:"X=F-[[X]+X]+F[+FX]-X\nF=FF",angle:22.5,iterations:5,color:"#2e9e5b",trunk:"#2e7d46"},
+ bush:{name:"🌱 灌木",axiom:"F",rules:"F=FF+[+F-F-F]-[-F+F+F]",angle:22.5,iterations:4,color:"#57a639",trunk:"#5d4037"},
+ flower:{name:"🌸 花朵",axiom:"X",rules:"X=F[+X][-X]FX\nF=FF",angle:30,iterations:5,color:"#e86aa8",trunk:"#3d7a35"},
+ koch:{name:"❄️ Koch 雪花",axiom:"F--F--F",rules:"F=F+F--F+F",angle:60,iterations:4,color:"#2e7fb8",trunk:"#2e7fb8"},
+ sierpinski:{name:"🔺 Sierpinski 三角",axiom:"F-G-G",rules:"F=F-G+F+G-F\nG=GG",angle:120,iterations:5,color:"#7b4fa6",trunk:"#7b4fa6"}
+};
+function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
+function mulberry32(seed){let a=(seed>>>0)||1;return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+/* Parse rule text. Accepts "F=FF", "F -> FF", "F→FF". Returns {rules, errors}. */
+function parseRules(text){
+ const rules={},errors=[];
+ if(text==null)return {rules,errors};
+ const lines=String(text).split(/\r?\n/);
+ lines.forEach((raw,i)=>{
+   const line=raw.trim();if(!line)return;
+   const m=line.match(/^(.+?)\s*(?:=|->|→)\s*(.*)$/);
+   if(!m){errors.push("第 "+(i+1)+" 行格式錯誤（需如 F=FF）："+line);return;}
+   const lhs=m[1].trim(),rhs=m[2].trim();
+   if(lhs.length!==1){errors.push("第 "+(i+1)+" 行左側必須是單一符號："+lhs);return;}
+   if(!rhs){errors.push("第 "+(i+1)+" 行右側不可為空");return;}
+   if(/[^A-Za-z0-9+\-\[\]]/.test(rhs)){errors.push("第 "+(i+1)+" 行含有不支援的字元："+rhs);return;}
+   if(rules[lhs]!==undefined)errors.push("第 "+(i+1)+" 行重複定義符號 "+lhs+"，以新規則為準");
+   rules[lhs]=rhs;
+ });
+ /* bracket balance is a warning-level error for drawing safety */
+ return {rules,errors};
+}
+function expand(axiom,rules,iterations){
+ let s=String(axiom==null?"":axiom);
+ const n=Math.max(0,iterations|0);
+ for(let i=0;i<n;i++){
+   let out="";
+   for(const ch of s){out+=(rules&&rules[ch]!==undefined)?rules[ch]:ch;if(out.length>MAX_LEN)break;}
+   s=out.slice(0,MAX_LEN);
+   if(s.length>=MAX_LEN)break;
+ }
+ return s;
+}
+/* Turtle interpretation. Heading 0 = up, + turns right (clockwise). */
+function turtle(str,opts){
+ opts=opts||{};
+ const angle=(opts.angle==null?25:opts.angle)*Math.PI/180;
+ const step=opts.step==null?10:opts.step;
+ const jitter=opts.jitter||0,rng=mulberry32(opts.seed==null?1:opts.seed);
+ let x=opts.x||0,y=opts.y||0,heading=opts.heading==null?0:opts.heading;
+ const stack=[],segments=[];let depth=0,maxDepth=0;
+ for(const ch of String(str)){
+   if(ch==="F"||ch==="G"||ch==="f"){
+     const j=jitter?(rng()*2-1)*jitter*Math.PI/180:0;
+     const nx=x+Math.sin(heading+j)*step,ny=y-Math.cos(heading+j)*step;
+     if(ch!=="f")segments.push({x1:x,y1:y,x2:nx,y2:ny,depth});
+     x=nx;y=ny;
+   }else if(ch==="+"){heading+=angle;}
+   else if(ch==="-"){heading-=angle;}
+   else if(ch==="["){stack.push({x,y,heading,depth});depth++;if(depth>maxDepth)maxDepth=depth;}
+   else if(ch==="]"){const s=stack.pop();if(s){x=s.x;y=s.y;heading=s.heading;depth=s.depth;}}
+ }
+ let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+ for(const s of segments){minX=Math.min(minX,s.x1,s.x2);maxX=Math.max(maxX,s.x1,s.x2);minY=Math.min(minY,s.y1,s.y2);maxY=Math.max(maxY,s.y1,s.y2);}
+ if(!segments.length){minX=minY=maxX=maxY=0;}
+ return {segments,end:{x,y,heading},bounds:{minX,minY,maxX,maxY},maxDepth,unclosed:stack.length};
+}
+const state={preset:"tree",axiom:"",rulesText:"",angle:25,iterations:5,jitter:0,seed:1,growth:1,
+ expanded:"",segments:[],bounds:null,maxDepth:0,errors:[],animTimer:null};
+function colorForDepth(depth,maxDepth){
+ const p=PRESETS[state.preset]||PRESETS.tree;
+ const t=maxDepth?clamp(depth/maxDepth,0,1):0;
+ const a=parseInt(p.trunk.slice(1),16),b=parseInt(p.color.slice(1),16);
+ const r=Math.round(((a>>16)&255)*(1-t)+((b>>16)&255)*t);
+ const g=Math.round(((a>>8)&255)*(1-t)+((b>>8)&255)*t);
+ const bl=Math.round((a&255)*(1-t)+(b&255)*t);
+ return "rgb("+r+","+g+","+bl+")";
+}
+function widthForDepth(depth,maxDepth){return clamp(5.5-(maxDepth?depth/maxDepth:0)*4.2,0.7,5.5);}
+function compute(params){
+ if(params)Object.assign(state,params);
+ const parsed=parseRules(state.rulesText);
+ state.errors=parsed.errors;state.rules=parsed.rules;
+ state.expanded=expand(state.axiom,parsed.rules,state.iterations);
+ const t=turtle(state.expanded,{angle:state.angle,step:10,jitter:state.jitter,seed:state.seed});
+ state.segments=t.segments;state.bounds=t.bounds;state.maxDepth=t.maxDepth;state.end=t.end;
+ render();updateStats();
+ return {expanded:state.expanded,segments:state.segments,errors:state.errors,bounds:state.bounds,maxDepth:state.maxDepth};
+}
+function getCtx(cv){try{return cv&&cv.getContext?cv.getContext("2d"):null;}catch(e){return null;}}
+function render(progress){
+ if(progress!=null)state.growth=clamp(progress,0,1);
+ const cv=document.getElementById("cv"),ctx=getCtx(cv);if(!ctx)return false;
+ const W=cv.width,H=cv.height;
+ ctx.fillStyle="#f7f3e3";if(ctx.fillRect)ctx.fillRect(0,0,W,H);
+ const b=state.bounds;if(!b||!state.segments.length)return true;
+ const bw=Math.max(1,b.maxX-b.minX),bh=Math.max(1,b.maxY-b.minY);
+ const scale=Math.min((W-60)/bw,(H-60)/bh);
+ const ox=W/2-((b.minX+b.maxX)/2)*scale,oy=H/2-((b.minY+b.maxY)/2)*scale;
+ const n=Math.floor(state.segments.length*state.growth);
+ if(ctx.lineCap!==undefined)try{ctx.lineCap="round";}catch(e){}
+ for(let i=0;i<n;i++){
+   const s=state.segments[i];
+   ctx.strokeStyle=colorForDepth(s.depth,state.maxDepth);
+   ctx.lineWidth=widthForDepth(s.depth,state.maxDepth);
+   if(ctx.beginPath&&ctx.moveTo){ctx.beginPath();ctx.moveTo(ox+s.x1*scale,oy+s.y1*scale);ctx.lineTo(ox+s.x2*scale,oy+s.y2*scale);ctx.stroke&&ctx.stroke();}
+ }
+ return true;
+}
+function buildSVG(){
+ const b=state.bounds||{minX:0,minY:0,maxX:1,maxY:1};
+ const pad=12,w=(b.maxX-b.minX)+pad*2,h=(b.maxY-b.minY)+pad*2;
+ const lines=state.segments.map(s=>'<line x1="'+(s.x1-b.minX+pad).toFixed(2)+'" y1="'+(s.y1-b.minY+pad).toFixed(2)+
+   '" x2="'+(s.x2-b.minX+pad).toFixed(2)+'" y2="'+(s.y2-b.minY+pad).toFixed(2)+'" stroke="'+colorForDepth(s.depth,state.maxDepth)+
+   '" stroke-width="'+widthForDepth(s.depth,state.maxDepth).toFixed(2)+'" stroke-linecap="round"/>').join("\n");
+ return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+w.toFixed(2)+" "+h.toFixed(2)+'" width="'+Math.round(w)+'" height="'+Math.round(h)+'">\n'+
+   '<rect width="100%" height="100%" fill="#f7f3e3"/>\n'+lines+"\n</svg>";
+}
+function download(href,name){try{const a=document.createElement("a");a.href=href;a.download=name;document.body.appendChild(a);a.click();a.remove();return true;}catch(e){return false;}}
+function exportPNG(){render(1);try{const cv=document.getElementById("cv");if(!cv||!cv.toDataURL)return false;return download(cv.toDataURL("image/png"),"lsystem.png");}catch(e){return false;}}
+function exportSVG(){
+ const svg=buildSVG();
+ try{
+   if(typeof Blob!=="undefined"&&typeof URL!=="undefined"&&URL.createObjectURL){
+     return download(URL.createObjectURL(new Blob([svg],{type:"image/svg+xml"})),"lsystem.svg");
+   }
+ }catch(e){}
+ return download("data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg),"lsystem.svg");
+}
+function updateStats(){
+ const set=(id,v)=>{const e=document.getElementById(id);if(e)e.textContent=v;};
+ set("strLen",state.expanded.length);set("segCount",state.segments.length);set("maxDepth",state.maxDepth);
+ set("presetName",(PRESETS[state.preset]||{}).name||"自訂");
+ const err=document.getElementById("error");if(err)err.textContent=state.errors.join("\n");
+}
+function applyPreset(key){
+ const p=PRESETS[key];if(!p)return false;
+ state.preset=key;state.axiom=p.axiom;state.rulesText=p.rules;state.angle=p.angle;state.iterations=p.iterations;state.growth=1;
+ const set=(id,v)=>{const e=document.getElementById(id);if(e)e.value=v;};
+ set("preset",key);set("axiom",p.axiom);set("rules",p.rules);set("angle",p.angle);set("iterations",p.iterations);set("growth",1);
+ syncLabels();compute();return true;
+}
+function readUI(){
+ const v=id=>document.getElementById(id).value;
+ return {axiom:v("axiom"),rulesText:v("rules"),angle:parseFloat(v("angle")),iterations:parseInt(v("iterations"),10),
+   jitter:parseFloat(v("jitter")),seed:parseInt(v("seed"),10)||0,growth:parseFloat(v("growth"))};
+}
+function syncLabels(){
+ const set=(id,t)=>{const e=document.getElementById(id);if(e)e.textContent=t;};
+ const v=id=>document.getElementById(id).value;
+ set("angleVal",v("angle")+"°");set("iterVal",v("iterations"));set("jitterVal",v("jitter")+"°");
+ set("growthVal",Math.round(parseFloat(v("growth"))*100)+"%");
+}
+function animateGrowth(){
+ stopAnimation();let start=null;
+ const frame=ts=>{
+   if(start==null)start=ts;
+   const p=clamp((ts-start)/2200,0,1);
+   const g=document.getElementById("growth");if(g)g.value=p;syncLabels();render(p);
+   if(p<1&&typeof requestAnimationFrame==="function")state.animTimer=requestAnimationFrame(frame);
+ };
+ if(typeof requestAnimationFrame==="function")state.animTimer=requestAnimationFrame(frame);
+ else render(1);
+ return true;
+}
+function stopAnimation(){if(state.animTimer&&typeof cancelAnimationFrame==="function")cancelAnimationFrame(state.animTimer);state.animTimer=null;}
+function bind(){
+ const sel=document.getElementById("preset");
+ if(sel){sel.innerHTML=Object.keys(PRESETS).map(k=>'<option value="'+k+'">'+PRESETS[k].name+"</option>").join("");
+   sel.addEventListener("change",()=>applyPreset(sel.value));}
+ const on=(id,ev,fn)=>{const e=document.getElementById(id);if(e)e.addEventListener(ev,fn);};
+ on("draw","click",()=>{stopAnimation();compute(readUI());});
+ on("animate","click",()=>{compute(readUI());animateGrowth();});
+ on("exportPng","click",exportPNG);on("exportSvg","click",exportSVG);
+ ["angle","iterations","jitter"].forEach(id=>on(id,"input",()=>{syncLabels();compute(readUI());}));
+ on("growth","input",e=>{syncLabels();render(parseFloat(e.target.value));});
+ ["axiom","rules","seed"].forEach(id=>on(id,"change",()=>compute(readUI())));
+}
+bind();applyPreset("tree");
+window.__app={PRESETS,MAX_LEN,state,parseRules,expand,turtle,compute,applyPreset,render,buildSVG,exportPNG,exportSVG,
+ animateGrowth,stopAnimation,colorForDepth,widthForDepth,mulberry32,clamp};
+</script>
+</body>
+</html>
